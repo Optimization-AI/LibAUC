@@ -1,8 +1,47 @@
 import warnings
-import torch 
+import numpy as np
+import torch
 import torch.nn.functional as F
 from .surrogate import get_surrogate_loss
 from ..utils.utils import check_tensor_shape, is_distributed
+
+
+def _positive_state_ids(index, pos_mask, num_samples, state_len, loss_name, device=None):
+    r"""Return the per-positive state IDs for a batch, as int64 on ``device``.
+
+    ``index`` may hold one ID per sample in the batch (IDs of negatives are ignored) or one ID
+    per positive sample, in the order the positives appear. ``index`` must be a torch tensor or a
+    NumPy array (callers may restrict this further); lists and tuples are rejected. Any integer
+    dtype is read as IDs (``uint8`` included, which PyTorch would otherwise treat as a mask); bool
+    and floating dtypes are rejected. Every positive ID must lie in ``[0, state_len)``; negative
+    IDs would otherwise silently wrap to the end of the state.
+    """
+    if not isinstance(index, (torch.Tensor, np.ndarray)):
+        raise TypeError(f"{loss_name}: `index` must be a torch tensor or NumPy array of integer training IDs, "
+                        f"got {type(index).__name__}.")
+    if isinstance(index, np.ndarray):
+        # torch.as_tensor rejects negative strides (e.g. ids[::-1]); copy only non-contiguous views.
+        index = np.ascontiguousarray(index)
+    index = torch.as_tensor(index).reshape(-1)
+    pos_mask = pos_mask.reshape(-1)
+    num_pos = int(pos_mask.sum())
+    if index.dtype == torch.bool or index.is_floating_point() or index.is_complex():
+        raise TypeError(f"{loss_name}: `index` must be an integer tensor of training IDs, got dtype {index.dtype}.")
+    index = index.long()
+    # Length check first, independent of the device move below.
+    if index.numel() == num_samples:
+        index = index[pos_mask.to(index.device)]
+    elif index.numel() != num_pos:
+        raise ValueError(f"{loss_name}: `index` must have one ID per sample ({num_samples}) or one ID per "
+                         f"positive sample ({num_pos}), got {index.numel()}.")
+    if device is not None:
+        index = index.to(device)
+    if index.numel() > 0 and bool(((index < 0) | (index >= state_len)).any()):
+        raise ValueError(f"{loss_name}: positive-sample IDs must lie in [0, {state_len}), got min "
+                         f"{int(index.min())} and max {int(index.max())}. Use raw training-set IDs with the state "
+                         f"size set to the training-set length, or compact positive IDs 0..n_pos-1 with the state "
+                         f"size set to the number of training positives.")
+    return index
 
 __all__ = ['AUCMLoss',
            'CompositionalAUCLoss',
@@ -19,6 +58,7 @@ __all__ = ['AUCMLoss',
            'mAUCMLoss', 
            'mAPLoss',
            'mPAUCLoss',
+           'tpAUC_CVaR_loss',
            ]
 
     
@@ -54,7 +94,8 @@ class AUCMLoss(torch.nn.Module):
         args:
             margin (float): margin for squared-hinge surrogate loss (default: ``1.0``).
             imratio (float, optional): the ratio of the number of positive samples to the number of total samples in the training dataset, i.e., :math:`p` in the above formulation. 
-                                        If this value is not given, it will be automatically calculated with mini-batch samples. 
+                                        It is used only when ``forward`` is called with ``auto=False``. With the default ``auto=True``
+                                        (or when no value is given), :math:`p` is recomputed from each mini-batch, so a value given here is overwritten.
                                         This value is ignored when ``version`` is set to ``'v2'``.
             version (str, optional): whether to include prior :math:`p` in the objective function (default: ``'v1'``).
            
@@ -162,7 +203,8 @@ class CompositionalAUCLoss(torch.nn.Module):
         args:
             margin (float): margin for squared-hinge surrogate loss (default: ``1.0``).
             imratio (float, optional): the ratio of the number of positive samples to the number of total samples in the training dataset, i.e., :math:`p` in the above formulation. 
-                                        If this value is not given, it will be automatically calculated with mini-batch samples. 
+                                        It is used only when ``forward`` is called with ``auto=False``. With the default ``auto=True``
+                                        (or when no value is given), :math:`p` is recomputed from each mini-batch, so a value given here is overwritten.
                                         This value is ignored when ``version`` is set to ``'v2'``.            
             k (int, optional): number of steps for inner updates. For example, when k is set to 2, the optimizer will alternately execute two steps optimizing :obj:`~libauc.losses.losses.CrossEntropyLoss` followed by a single step optimizing :obj:`~libauc.losses.auc.AUCMLoss` during training (default: ``1``).
             version (str, optional): whether to include prior :math:`p` in the objective function (default: ``'v1'``).
@@ -389,19 +431,27 @@ class pAUC_CVaR_Loss(torch.nn.Module):
         This loss optimizes OPAUC in the range [0, beta] for False Positive Rate (FPR). The optimization algorithm for solving this objective is implemented as :obj:`~libauc.optimizers.SOPA`. For the derivations, please refer to the original paper [4]_.
         
         Args:
-            data_len (int):  total number of samples in the training dataset.
-            pos_len (int): total number of positive samples in the training dataset.
+            data_len (int): size of the per-positive state, i.e., the number of distinct training IDs. Use the
+                training-set length with raw dataset IDs, or the number of training positives with compact
+                positive IDs ``0..pos_len-1`` (as in the SOPA tutorial).
+            pos_len (int): total number of positive samples in the training dataset (stored for reference; the
+                state size is set by ``data_len``).
             margin (float, optional): margin term for squared-hinge surrogate loss (default: ``1.0``).
             beta (float): upper bound of False Positive Rate (FPR) used for optimizing pAUC (default: ``0.2``).
             eta (float): stepsize for update the dual variables for DRO-CVaR formulation (default: ``0.1``).
             surr_loss (string, optional): surrogate loss used in the problem formulation (default: ``'squared_hinge'``).
 
+        ``index`` passed to ``forward`` may hold one ID per sample in the batch (IDs of negatives are ignored) or
+        one ID per positive sample, in batch order (e.g., ``index[:num_pos]`` with :obj:`~libauc.sampler.DualSampler`).
+        ``index`` must be an integer ``torch.Tensor`` (any integer dtype; NumPy arrays and lists are not accepted).
+        Every positive ID must lie in ``[0, data_len)``; otherwise a ``ValueError`` is raised.
+
         Example:
-            >>> loss_fn = pAUC_CVaR_loss(data_len=data_length, pos_len=pos_length)
-            >>> preds = torch.randn(32, 1, requires_grad=True)
-            >>> target = torch.empty(32, dtype=torch.long).random_(1)
-            >>> index = torch.randint(32, (32,), requires_grad=False)
-            >>> loss = loss_fn(preds, target, index) 
+            >>> loss_fn = pAUC_CVaR_Loss(data_len=1000, pos_len=100)  # raw IDs from a 1000-sample training set
+            >>> preds = torch.sigmoid(torch.randn(32, 1, requires_grad=True))
+            >>> target = torch.cat([torch.ones(16), torch.zeros(16)]).long()  # both classes, e.g. via DualSampler
+            >>> index = torch.randperm(1000)[:32]  # stable training-set IDs of the batch samples
+            >>> loss = loss_fn(preds, target, index)
             >>> loss.backward()
 
 
@@ -476,9 +526,8 @@ class pAUC_CVaR_Loss(torch.nn.Module):
         pos_mask = (y_true == 1).squeeze() 
         neg_mask = (y_true == 0).squeeze() 
         assert sum(pos_mask) > 0, "Input data has no positive sample! Please use 'libauc.sampler.DualSampler' for data resampling!"
-        if len(index) == len(y_pred):    
-            index = index[pos_mask]        # indices for positive samples       
-        f_ps = y_pred[pos_mask]            # shape: (len(f_ps), 1)   
+        index = _positive_state_ids(index, pos_mask, len(y_pred), self.data_len, 'pAUC_CVaR_Loss', self.u_pos.device)
+        f_ps = y_pred[pos_mask]            # shape: (len(f_ps), 1)
         f_ns = y_pred[neg_mask].squeeze()  # shape: (len(f_ns))  
         surr_loss = self.surrogate_loss(self.margin, f_ps - f_ns)   # shape: (len(f_ps), len(f_ns)) 
         p = surr_loss > self.u_pos[index]
@@ -740,7 +789,8 @@ class tpAUC_CVaR_loss(torch.nn.Module):
         where :math:`w` is the model parameters, :math:`s'` is the threshold for positive samples, :math:`s` is the threshold for negative samples, :math:`\theta_0` is the rate parameter for TPR, :math:`\theta_1` is the rate parameter for FPR, :math:`n_+` is the number of positive samples, :math:`n_-` is the number of negative samples, :math:`\mathcal{S}_+` is the set of positive samples, :math:`\mathcal{S}_-` is the set of negative samples, :math:`h_{w}` is the model function, :math:`\ell` is the surrogate loss function, :math:`[t]_+=\max_{y\in[0,1]}ty`.
 
         Args:
-            data_length (int): number of positive samples in the training dataset.
+            data_length (int): size of the per-positive state. With compact positive IDs ``0..n_pos-1`` (as in the
+                STACO tutorial) use the number of training positives; with raw dataset IDs use the training-set length.
             threshold (float, optional): margin term for squared-hinge surrogate loss (default: ``0.5``).
             alpha (float, optional): step size for updating dual variable (default: ``1e-1``).
             beta_0 (float, optional): step size for updating s1 (default: ``1e-1``).
@@ -750,11 +800,16 @@ class tpAUC_CVaR_loss(torch.nn.Module):
             surr_loss (string, optional): surrogate loss used in the problem formulation (default: ``'squared_hinge'``).
             device (torch.device, optional): the device used for optimization, e.g., 'cpu' or 'cuda' (default: ``None``).
 
+        ``index`` must be an integer ``torch.Tensor`` or NumPy integer array (lists and tuples are rejected with
+        ``TypeError``). It may hold one ID per sample in the batch (IDs of negatives are ignored) or one ID per
+        positive sample in batch order, e.g. ``index[:num_pos]`` with :obj:`~libauc.sampler.DualSampler`. Every
+        positive ID must lie in ``[0, data_length)``; otherwise a ``ValueError`` is raised.
+
         Example:
             >>> loss_fn = tpAUC_CVaR_loss(data_length=1000, alpha=1e-1, beta_0=1e-1, beta_1=1e-1, theta_0=0.5, theta_1=0.5)
             >>> y_pred = torch.randn(32, 1, requires_grad=True)
             >>> y_true = torch.randint(0, 2, (32,))
-            >>> index = torch.arange(32)  # dataset index per sample (or positive-only ids, len=#positives)
+            >>> index = torch.arange(32)  # one ID per sample, or one ID per positive in batch order
             >>> loss = loss_fn(y_pred, y_true, index)
             >>> loss.backward()
 
@@ -824,10 +879,10 @@ class tpAUC_CVaR_loss(torch.nn.Module):
             index = torch.cat(torch.distributed.nn.all_gather(index), dim=0)
 
         y_true = y_true.reshape(-1)
-        index = index.reshape(-1)
 
-        if len(index) ==len(y_pred): 
-            ids_p = index[y_true==1]   # indices for positive samples only 
+        # accepts one ID per sample or one ID per positive (e.g., index[:num_pos] from DualSampler);
+        # index may be an integer tensor or NumPy array (the helper validates and reshapes it)
+        ids_p = _positive_state_ids(index, y_true == 1, len(y_pred), self.data_len, 'tpAUC_CVaR_loss', self.s1.device)
 
         v_p = y_pred[y_true==1].view(-1,1)
         v_n = y_pred[y_true==0].view(1,-1)
