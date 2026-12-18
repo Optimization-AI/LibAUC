@@ -1,6 +1,6 @@
 # CPU quickstart: AUROC optimization on imbalanced data
 
-This quickstart demonstrates LibAUC's `AUCMLoss` and `PESG` on CPU. The [example](cpu_quickstart.py) trains on synthetic imbalanced binary data and reports held-out AUROC; no dataset download or GPU is needed.
+This quickstart demonstrates LibAUC's `AUCMLoss` and `PESG` on CPU. The [example](cpu_quickstart.py) trains on synthetic imbalanced binary data and reports held-out AUROC; no dataset download or GPU is needed. Each step uses the full training set, so both classes are always present and no sampler is used. For minibatch training, use `DualSampler`, as the partial-AUC example below does.
 
 This is a smoke test, not a benchmark or a claim of general performance.
 
@@ -20,6 +20,8 @@ Example output from that environment (scores can vary across environments):
 ```
 LibAUC: held-out AUROC=0.730
 ```
+
+Running the same script against a source checkout of this repository (`PYTHONPATH=<repo>`) prints `AUROC=0.743` instead. The source tree reports the same version, 2.0.1, but includes a later `AUCMLoss` fix (masked means over positives and negatives) that the published wheel does not. Check `libauc.__file__` to see which one ran.
 
 See the [LibAUC documentation](https://docs.libauc.org/), [PyPI package](https://pypi.org/project/libauc/), and [GitHub repository](https://github.com/Optimization-AI/LibAUC).
 

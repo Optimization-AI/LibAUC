@@ -4,7 +4,7 @@ from ..utils import is_distributed
 
 class STACO(torch.optim.Optimizer):
     r"""
-        Stochastic Two-way partial AUC block-Coordinate Optimizer is used for optimizing :obj:`~libauc.losses.tpAUC_CVaR_Loss`. The key update steps are summarized as follows:
+        Stochastic Two-way partial AUC block-Coordinate Optimizer is used for optimizing :obj:`~libauc.losses.tpAUC_CVaR_loss`. The key update steps are summarized as follows:
 
             1. Initialize :math:`w_0\in \mathcal W`, :math:`y_0 = \mathbf{1}^{n_+}`, :math:`s_0=\mathbf{1}^{n_+}`, :math:`s'_0=1`,
             2. For :math:`t = 0,\ldots, T-1`
@@ -19,9 +19,9 @@ class STACO(torch.optim.Optimizer):
 
         Args:
             params (iterable): iterable of parameters to optimize
-            lr (float, optional): learning rate (default: ``0.1``)
-            mode (str, optional): optimization mode, 'sgd' or 'adam' (default: ``'sgd'``)
-            weight_decay (float, optional): weight decay (L2 penalty) (default: ``1e-5``)
+            lr (float, optional): learning rate (default: ``1e-3``)
+            mode (str, optional): optimization mode, 'sgd' or 'adam' (default: ``'adam'``)
+            weight_decay (float, optional): weight decay (L2 penalty) (default: ``0``)
             momentum (float, optional): momentum factor for 'sgd' mode (default: ``0.9``)
             betas (Tuple[float, float], optional): coefficients used for computing
                 running averages of gradient and its square for 'adam' mode. (default: ``(0.9, 0.999)``)
@@ -33,9 +33,10 @@ class STACO(torch.optim.Optimizer):
             device (torch.device, optional): the device used for optimization, e.g., 'cpu' or 'cuda' (default: ``None``)
 
         Example:
-            >>> optimizer = libauc.optimizers.SOTAs(model.parameters(), loss_fn=loss_fn, lr=0.1, momentum=0.9)
+            >>> loss_fn = libauc.losses.tpAUC_CVaR_loss(data_length=num_train_positives)
+            >>> optimizer = libauc.optimizers.STACO(model.parameters(), mode='adam', lr=1e-3)
             >>> optimizer.zero_grad()
-            >>> loss_fn(model(input), target).backward()
+            >>> loss_fn(torch.sigmoid(model(input)), target, index).backward()
             >>> optimizer.step()
 
 
