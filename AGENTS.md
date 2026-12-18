@@ -15,7 +15,7 @@ LibAUC is a PyTorch library for training on AUROC, average precision, partial AU
 | Global contrastive | `GCLoss` + `SogCLR`; use `iSogCLR` for individual temperatures, and follow the full FastCLIP recipe for distributed CLIP. |
 | Extreme classification | Follow the SCENT/SOX compositional entropic risk recipe; pass stable example IDs and construct relative class scores as prescribed. |
 
-Before running, state the objective, evaluation metric, data unit, sampler and ID scheme. For partial AUROC, state the FPR cap and, when applicable, the TPR floor. Never quietly replace a loss, collapse a multilabel task to binary, or compare differently normalized metrics.
+If the user has not said which metric matters, ask whether they need good ranking over the whole list (AUROC) or only at the top when positives are rare (AP or partial AUROC). Before running, state the objective, evaluation metric, data unit, sampler and ID scheme. For partial AUROC, state the FPR cap and, when applicable, the TPR floor. Never quietly replace a loss, collapse a multilabel task to binary, or compare differently normalized metrics.
 
 ## CPU smoke tests
 
@@ -29,6 +29,27 @@ Both are synthetic and need no GPU or dataset download. On the checked Mac setup
 
 `cpu_quickstart.py` takes full-batch steps on the whole training set, so every step contains both classes and no sampler is needed. `pauc_quickstart.py` uses 64-example minibatches with `DualSampler`, as the recipes above require for minibatch training.
 
+### Five binary recipes
+
+[`recipes_smoke.py`](examples/cpu_quickstarts/recipes_smoke.py) trains each binary recipe for 5 epochs on the same synthetic data (5.6% positives, `DualSampler` minibatches of 64 with 16 positives). It runs in seconds on CPU and exits nonzero if a loss is non-finite, the weights do not change, or a batch lacks a class.
+
+| Argument | Loss | Optimizer | Loss takes `index` |
+| --- | --- | --- | --- |
+| `auroc` | `AUCMLoss()` | `PESG(params, loss_fn=loss_fn, ...)` | no |
+| `ap` | `APLoss(data_len=N)` | `SOAP` | yes |
+| `pauc_dro` | `pAUCLoss(mode="SOPAs", data_len=N)` | `SOPAs` | yes |
+| `pauc_cvar` | `pAUC_CVaR_Loss(data_len=N, pos_len=N_pos)` | `SOPA` | yes |
+| `tpauc_kl` | `pAUCLoss(mode="2w", data_len=N)` | `SOTAs` | yes |
+
+```sh
+(cd examples/cpu_quickstarts && python recipes_smoke.py)          # installed package; names select recipes, e.g. `auroc ap`
+PYTHONPATH="$PWD" python examples/cpu_quickstarts/recipes_smoke.py  # this checkout, from the repository root
+```
+
+On the checked Mac setup, both commands print the same numbers for the 2.0.1 wheel and this checkout: held-out AUROC 0.870–0.883. See the [experiment guide](docs/experiment-guide.md#2-set-up-and-verify-before-a-full-run) for the full results. They show the recipes run; they are not benchmarks.
+
+The script uses raw training-set IDs with `data_len=N`, applies `torch.sigmoid` once to the logits before the loss, passes `device` explicitly to the loss and optimizer, and passes the same loss object to `PESG`. These sigmoid and ID choices are the binary contract only. Ranking, contrastive, multi-label, MIL and extreme-classification recipes have their own score and ID contracts in the experiment guide. Two-way CVaR (`tpAUC_CVaR_loss` + `STACO`) is not in this matrix: the regression tests cover it, and the 2.0.1 wheel has known import and ID issues with it (see the experiment guide).
+
 Regression tests for this checkout: `PYTHONPATH="$PWD" python -m unittest discover -s tests -v` (stdlib `unittest`; device tests run only when CUDA or MPS is available).
 
 ## Verify the version and what ran
@@ -40,4 +61,4 @@ Regression tests for this checkout: `PYTHONPATH="$PWD" python -m unittest discov
 
 ## Repository map
 
-`libauc/losses/`, `optimizers/`, `sampler/`, `metrics/`, `trainer/`, `models/`, `datasets/`, and `utils/` contain implementation and supporting APIs. `examples/` contains the recipes, and `setup.py` declares package metadata and dependencies. Check exports, signatures and matching examples before changing APIs or documenting support. Prefer a minimal synthetic test with a finite loss and a verified parameter update.
+`libauc/losses/`, `optimizers/`, `sampler/`, `metrics/`, `trainer/`, `models/`, `datasets/`, and `utils/` contain implementation and supporting APIs. `examples/` contains the recipes (notebooks named `*_v140_*` were written for LibAUC 1.4.0; check signatures before copying their arguments), and `setup.py` declares package metadata and dependencies. Check exports, signatures and matching examples before changing APIs or documenting support. Prefer a minimal synthetic test with a finite loss and a verified parameter update.
