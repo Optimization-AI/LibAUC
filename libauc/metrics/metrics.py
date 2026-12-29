@@ -67,14 +67,15 @@ def pauc_roc_score(y_true, y_pred, max_fpr=1.0, min_tpr=0.0, reduction='mean', *
     neg_idx = np.where(y_true != 1)[0]
     num_pos = round(len(pos_idx)*(1-min_tpr))
     num_neg = round(len(neg_idx)*max_fpr)
-    num_pos = 1 if num_pos < 1 else num_pos
-    num_neg = 1 if num_neg < 1 else num_neg
-    if len(pos_idx)==1: 
-        selected_pos = [0]
+    num_pos = min(max(num_pos, 1), len(pos_idx))
+    num_neg = min(max(num_neg, 1), len(neg_idx))
+    # np.argpartition requires kth < len; a tail covering the whole class keeps every sample.
+    if num_pos >= len(pos_idx):
+        selected_pos = np.arange(len(pos_idx))
     else:
         selected_pos = np.argpartition(y_pred[pos_idx], num_pos)[:num_pos]
-    if len(neg_idx)==1: 
-        selected_neg = [0]
+    if num_neg >= len(neg_idx):
+        selected_neg = np.arange(len(neg_idx))
     else:
         selected_neg = np.argpartition(-y_pred[neg_idx], num_neg)[:num_neg]
     selected_target = np.concatenate((y_true[pos_idx][selected_pos], y_true[neg_idx][selected_neg]))

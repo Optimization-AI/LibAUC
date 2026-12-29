@@ -28,10 +28,10 @@ class PDSCA(torch.optim.Optimizer):
            weight_decay (float, optional): weight decay (L2 penalty) (default: ``1e-5``).
            epoch_decay (float, optional): epoch decay (epoch-wise l2 penalty) (default: ``2e-3``)
            verbose (bool, optional): whether to print optimization progress (default: ``True``)
-           device (torch.device, optional): the device used for optimization, e.g., 'cpu' or 'cuda' (default: ``'cuda'``)
+           device (torch.device, optional): the device used for optimization, e.g., 'cpu' or 'cuda'. If ``None``, CUDA is used when available, otherwise CPU (default: ``None``)
 
         Example:
-            >>> optimizer = libauc.optimizers.PDSCA(model.parameters(), lr=0.1, momentum=0.9)
+            >>> optimizer = libauc.optimizers.PDSCA(model.parameters(), loss_fn=loss_fn, lr=0.1)
             >>> optimizer.zero_grad()
             >>> loss_fn(model(input), target).backward()
             >>> optimizer.step()
@@ -54,7 +54,7 @@ class PDSCA(torch.optim.Optimizer):
                  weight_decay=1e-5, 
                  epoch_decay=2e-3, 
                  verbose=True,
-                 device='cuda',
+                 device=None,
                  **kwargs):
 
         if not device:

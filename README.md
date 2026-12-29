@@ -31,6 +31,15 @@ LibAUC: A Deep Learning Library for X-Risk Optimization
 | [**Github**](https://github.com/Optimization-AI/LibAUC/) |
 
 
+## CPU quickstart
+
+Run on synthetic imbalanced binary data without a GPU or dataset download:
+
+- [AUROC: AUCMLoss + PESG](examples/cpu_quickstarts/README.md)
+- [Partial-AUC surrogate: pAUCLoss + SOPAs](examples/cpu_quickstarts/README.md#partial-auc-surrogate-with-sopas)
+
+This is a smoke test, not a benchmark; scores vary across environments and data.
+
 News
 --- 
 - [5/29/2026]:**🚨 New Version is Available:**  LibAUC 2.0 Released: We are excited to announce the release of LibAUC 2.0, featuring the new LibAUC Trainer, distributed training support for all optimizers, integration with Hugging Face models, new optimizers for extreme classification and two-way partial AUC optimization, expanded tutorials, and improved support for resume training. For full details, please see the latest [release notes](https://github.com/Optimization-AI/LibAUC/releases/).
